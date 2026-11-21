@@ -489,3 +489,93 @@ ismapped(pagetable_t pagetable, uint64 va)
   }
   return 0;
 }
+
+// Отладочный вывод таблицы страниц процесса (системный вызов sys_vmprint).
+// Обходятся все три уровня, печатаются только действительные записи
+// (флаг PTE_V), как их находит walk(): индекс в таблице, физический адрес
+// страницы (PTE2PA) и установленные флаги (буква, '_' если флаг сброшен).
+// Записи-указатели на таблицы следующего уровня (уровни 2 и 1) тоже
+// печатаются, и обход продолжается в них; отступ из точек показывает уровень.
+
+// "0x" + 16 шестнадцатеричных цифр с ведущими нулями
+static void
+fmt_hex16(char *buf, uint64 v)
+{
+  static char digits[] = "0123456789abcdef";
+  int i;
+
+  buf[0] = '0';
+  buf[1] = 'x';
+  for (i = 0; i < 16; i++)
+    buf[2 + i] = digits[(v >> (60 - 4 * i)) & 0xf];
+  buf[18] = 0;
+}
+
+// индекс в таблице страниц: "0x000".."0x1ff"
+static void
+fmt_idx(char *buf, int idx)
+{
+  static char digits[] = "0123456789abcdef";
+
+  buf[0] = '0';
+  buf[1] = 'x';
+  buf[2] = digits[(idx >> 8) & 7];
+  buf[3] = digits[(idx >> 4) & 0xf];
+  buf[4] = digits[idx & 0xf];
+  buf[5] = 0;
+}
+
+// установленные флаги PTE: RWXUGAD, вместо неустановленного - '_'
+static void
+fmt_flags(char *buf, uint64 pte)
+{
+  buf[0] = (pte & PTE_R) ? 'R' : '_';
+  buf[1] = (pte & PTE_W) ? 'W' : '_';
+  buf[2] = (pte & PTE_X) ? 'X' : '_';
+  buf[3] = (pte & PTE_U) ? 'U' : '_';
+  buf[4] = (pte & PTE_G) ? 'G' : '_';
+  buf[5] = (pte & PTE_A) ? 'A' : '_';
+  buf[6] = (pte & PTE_D) ? 'D' : '_';
+  buf[7] = 0;
+}
+
+static void
+vmprint_rec(pagetable_t pt, int level)
+{
+  char idx[8], pa[20], fl[9], dots[32];
+  uint64 pte;
+  int i, j, nd;
+
+  for (i = 0; i < 512; i++) {
+    pte = pt[i];
+    if (!(pte & PTE_V))
+      continue;
+    nd = (2 - level) * 10 - 1; // 0 / 9 / 19 точек - уровень записи
+    if(nd < 0)
+      nd = 0;
+    for (j = 0; j < nd; j++)
+      dots[j] = '.';
+    dots[nd] = 0;
+    fmt_idx(idx, i);
+    fmt_hex16(pa, PTE2PA(pte));
+    fmt_flags(fl, pte);
+    printk("%s%s -> %s %s\n", dots, idx, pa, fl);
+    if (level > 0)
+      vmprint_rec((pagetable_t)PTE2PA(pte), level - 1);
+    if (level == 2)
+      printk("\n"); // разделитель между группами верхнего уровня
+  }
+}
+
+// PA корневой таблицы: в xv6 вся память отображена в адресном
+// пространстве ядра тождественно, поэтому pagetable_t (kernel VA)
+// страницы таблицы совпадает с её физическим адресом.
+void
+vmprint(pagetable_t pt)
+{
+  char pa[20];
+
+  fmt_hex16(pa, (uint64)pt);
+  printk("PAGETABLE %s\n", pa);
+  vmprint_rec(pt, 2);
+}
