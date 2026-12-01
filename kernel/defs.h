@@ -151,6 +151,17 @@ void            uartintr(void);
 void            uartwrite(char [], int);
 void            uartputc_sync(int);
 
+// null.c
+void            nullinit(void);
+int             pseudoread(int, int, uint64, int);
+int             pseudowrite(int, int, uint64, int);
+
+// rtc.c
+void            rtcinit(void);
+int             rtcread(int, int, uint64, int);
+int             rtcwrite(int, int, uint64, int);
+uint64          rtcnow(void);
+
 // vm.c
 void            kvminit(void);
 void            kvminithart(void);

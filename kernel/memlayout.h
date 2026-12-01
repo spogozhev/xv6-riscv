@@ -19,6 +19,7 @@
 
 // qemu puts UART registers here in physical memory.
 #define UART0     0x10000000L
+#define RTC0      0x101000L   // Goldfish RTC (регистры TIME_LOW/TIME_HIGH)
 #define UART0_IRQ 10
 
 // virtio mmio interface

@@ -11,6 +11,19 @@
 
 char *argv[] = {"sh", 0};
 
+// создать файл устройства, если он ещё не существует
+// (повторный запуск без пересборки fs.img)
+void
+mkdevfile(char *name, int major, int minor)
+{
+  int fd = open(name, O_RDWR);
+  if (fd < 0) {
+    mknod(name, major, minor);
+  } else {
+    close(fd);
+  }
+}
+
 int
 main(void)
 {
@@ -22,6 +35,12 @@ main(void)
   }
   dup(0); // stdout
   dup(0); // stderr
+
+  // файлы псевдоустройств и RTC (создаются только при отсутствии)
+  mkdevfile("null", PSEUDO, M_NULL);
+  mkdevfile("zero", PSEUDO, M_ZERO);
+  mkdevfile("nullstat", PSEUDO, M_NULLSTAT);
+  mkdevfile("rtc", RTC, 0);
 
   for (;;) {
     printf("init: starting sh\n");

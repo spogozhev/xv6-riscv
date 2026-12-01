@@ -28,6 +28,8 @@ OBJS = \
   $K/sysfile.o \
   $K/kernelvec.o \
   $K/plic.o \
+  $K/null.o \
+  $K/rtc.o \
   $K/virtio_disk.o
 
 # riscv64-unknown-elf- or riscv64-linux-gnu-
@@ -150,6 +152,8 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sync\
+	$U/_hexdump\
+	$U/_date\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
@@ -174,7 +178,13 @@ ifndef CPUS
 CPUS := 3
 endif
 
+# База RTC для -rtc; варианты: make qemu RTC=base=utc,
+# make qemu RTC=base=2020-05-17T12:34:56,clock=vm (заданная дата + uptime),
+# make qemu RTC=base=1960-01-01T00:00:00,clock=vm (до эпохи - date сообщит об ошибке)
+RTC ?= base=localtime
+
 QEMUOPTS = -machine virt -bios none -kernel $K/kernel -m 128M -smp $(CPUS) -nographic
+QEMUOPTS += -rtc $(RTC)
 QEMUOPTS += -global virtio-mmio.force-legacy=false
 QEMUOPTS += -drive file=fs.img,if=none,format=raw,id=x0
 QEMUOPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0

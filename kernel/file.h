@@ -7,6 +7,7 @@ struct file {
   struct inode *ip;  // FD_INODE and FD_DEVICE
   uint off;          // FD_INODE
   short major;       // FD_DEVICE
+  short minor;       // FD_DEVICE - младший номер устройства
 };
 
 #define major(dev)  ((dev) >> 16 & 0xFFFF)
@@ -31,10 +32,17 @@ struct inode {
 
 // map major device number to device functions.
 struct devsw {
-  int (*read)(int, uint64, int);
-  int (*write)(int, uint64, int);
+  int (*read)(int minor, int, uint64, int);
+  int (*write)(int minor, int, uint64, int);
 };
 
 extern struct devsw devsw[];
 
 #define CONSOLE 1
+#define PSEUDO  2   // null, zero, nullstat (разные minor)
+#define RTC     3   // часы реального времени
+
+// младшие номера устройства PSEUDO
+#define M_NULL     0
+#define M_ZERO     1
+#define M_NULLSTAT 2
