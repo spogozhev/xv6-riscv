@@ -489,3 +489,159 @@ ismapped(pagetable_t pagetable, uint64 va)
   }
   return 0;
 }
+
+// ---------- отладочный вывод и анализ таблиц страниц ----------
+
+// "0x" + 16 шестнадцатеричных цифр с ведущими нулями
+static void
+fmt_hex16(char *buf, uint64 v)
+{
+  static char digits[] = "0123456789abcdef";
+  int i;
+
+  buf[0] = '0';
+  buf[1] = 'x';
+  for (i = 0; i < 16; i++)
+    buf[2 + i] = digits[(v >> (60 - 4 * i)) & 0xf];
+  buf[18] = 0;
+}
+
+// индекс в таблице страниц: "0x000".."0x1ff"
+static void
+fmt_idx(char *buf, int idx)
+{
+  static char digits[] = "0123456789abcdef";
+
+  buf[0] = '0';
+  buf[1] = 'x';
+  buf[2] = digits[(idx >> 8) & 7];
+  buf[3] = digits[(idx >> 4) & 0xf];
+  buf[4] = digits[idx & 0xf];
+  buf[5] = 0;
+}
+
+// установленные флаги PTE: RWXUGAD, вместо неустановленного - '_'
+static void
+fmt_flags(char *buf, uint64 pte)
+{
+  buf[0] = (pte & PTE_R) ? 'R' : '_';
+  buf[1] = (pte & PTE_W) ? 'W' : '_';
+  buf[2] = (pte & PTE_X) ? 'X' : '_';
+  buf[3] = (pte & PTE_U) ? 'U' : '_';
+  buf[4] = (pte & PTE_G) ? 'G' : '_';
+  buf[5] = (pte & PTE_A) ? 'A' : '_';
+  buf[6] = (pte & PTE_D) ? 'D' : '_';
+  buf[7] = 0;
+}
+
+// Рекурсивный обход самой таблицы страниц (как в walk, но без привязки
+// к конкретному VA): печатаются только действительные записи (PTE_V),
+// записи-указатели на таблицы следующего уровня тоже печатаются, и обход
+// продолжается в них. Проходить всё MAXVA через walk/walkaddr не нужно:
+// адреса вне процесса естественным образом дают недействительные записи
+// на любом уровне.
+static void
+vmprint_rec(pagetable_t pt, int level)
+{
+  char idx[8], pa[20], fl[9], dots[32];
+  uint64 pte;
+  int i, j, nd;
+
+  for (i = 0; i < 512; i++) {
+    pte = pt[i];
+    if (!(pte & PTE_V))
+      continue;
+    nd = (2 - level) * 10 - 1; // 0 / 9 / 19 точек - уровень записи
+    if (nd < 0)
+      nd = 0;
+    for (j = 0; j < nd; j++)
+      dots[j] = '.';
+    dots[nd] = 0;
+    fmt_idx(idx, i);
+    fmt_hex16(pa, PTE2PA(pte));
+    fmt_flags(fl, pte);
+    printk("%s%s -> %s %s\n", dots, idx, pa, fl);
+    if (level > 0)
+      vmprint_rec((pagetable_t)PTE2PA(pte), level - 1);
+    if (level == 2)
+      printk("\n"); // разделитель между группами верхнего уровня
+  }
+}
+
+void
+vmprint(pagetable_t pt)
+{
+  char pa[20];
+
+  // PA корневой таблицы: память отображена в ядре тождественно,
+  // поэтому pagetable_t (kernel VA) совпадает с физическим адресом.
+  fmt_hex16(pa, (uint64)pt);
+  printk("PAGETABLE %s\n", pa);
+  vmprint_rec(pt, 2);
+}
+
+// Обход страниц диапазона [va, va+len) ровно по одному разу (страницы,
+// в которых лежит буфер; начало буфера не обязано быть выровнено).
+// Каждая страница должна быть действительной и доступной пользователю
+// (PTE_V|PTE_U) - иначе буфер не целиком в адресном пространстве
+// процесса и возвращается ошибка.
+// clear = 0: только проверить флаги mask -> *found;
+// clear = 1: снять флаги mask (пишется прямо в PTE).
+static int
+pgflags_range(pagetable_t pagetable, uint64 va, uint64 len, int clear,
+              int mask, int *found)
+{
+  pte_t *pte;
+  uint64 a, end;
+
+  *found = 0;
+  if (len <= 0)
+    return 0;
+  if (va >= MAXVA || va + len < va || va + len > MAXVA)
+    return -1;
+
+  end = va + len;
+  for (a = PGROUNDDOWN(va); ; a += PGSIZE) {
+    pte = walk(pagetable, a, 0);
+    if (pte == 0 || !(*pte & PTE_V) || !(*pte & PTE_U))
+      return -1;
+    if (*pte & mask)
+      *found = 1;
+    if (clear)
+      *pte &= ~((uint64)mask);
+    if (a >= PGROUNDDOWN(end - 1))
+      break;
+  }
+  return 0;
+}
+
+// Снять флаги mask (PTE_A и/или PTE_D) со страниц, покрывающих буфер
+// [buf, buf+len). Некорректная маска или буфер вне памяти процесса - ошибка.
+// После изменения PTE сбрасываем TLB (sfence.vma), чтобы аппаратура
+// гарантированно увидела снятые биты и выставила их заново при обращении.
+int
+pgclearflags(pagetable_t pagetable, uint64 buf, int len, int mask)
+{
+  int found;
+
+  if (mask & ~(PTE_A | PTE_D))
+    return -1;
+  if (pgflags_range(pagetable, buf, len, 1, mask, &found) < 0)
+    return -1;
+  sfence_vma();
+  return 0;
+}
+
+// Проверить, установлен ли хотя бы один из флагов mask хотя бы на одной
+// странице буфера: 1 - да, 0 - нет, -1 - ошибка (маска/буфер).
+int
+pgtestflags(pagetable_t pagetable, uint64 buf, int len, int mask)
+{
+  int found;
+
+  if (mask & ~(PTE_A | PTE_D))
+    return -1;
+  if (pgflags_range(pagetable, buf, len, 0, mask, &found) < 0)
+    return -1;
+  return found;
+}

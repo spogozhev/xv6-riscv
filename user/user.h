@@ -48,3 +48,8 @@ void printf(const char *, ...) __attribute__((format(printf, 1, 2)));
 // umalloc.c
 void *malloc(uint);
 void free(void *);
+
+// page table debug (vm.c)
+int pgprint(void);
+int pgclear(void *buf, int len, int flags);  // снять флаги A/D
+int pgtest(void *buf, int len, int flags);   // 1: флаги установлены

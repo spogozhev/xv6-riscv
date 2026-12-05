@@ -110,3 +110,37 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+// Печать таблицы страниц текущего процесса (без параметров).
+uint64
+sys_pgprint(void)
+{
+  vmprint(myproc()->pagetable);
+  return 0;
+}
+
+// Снять флаги (A/D) со страниц, покрывающих буфер: (buf, len, маска).
+uint64
+sys_pgclear(void)
+{
+  uint64 buf;
+  int len, mask;
+
+  argaddr(0, &buf);
+  argint(1, &len);
+  argint(2, &mask);
+  return (uint64)pgclearflags(myproc()->pagetable, buf, len, mask);
+}
+
+// Проверить флаги (A/D) страниц буфера: 1/0, ошибка - -1.
+uint64
+sys_pgtest(void)
+{
+  uint64 buf;
+  int len, mask;
+
+  argaddr(0, &buf);
+  argint(1, &len);
+  argint(2, &mask);
+  return (uint64)pgtestflags(myproc()->pagetable, buf, len, mask);
+}
